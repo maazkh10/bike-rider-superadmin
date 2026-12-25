@@ -1,0 +1,18 @@
+# Include inside your existing HTTPS server block. Replace the build root.
+root /absolute/path/to/superadmin/dist;
+index index.html;
+add_header Referrer-Policy no-referrer always;
+add_header X-Content-Type-Options nosniff always;
+
+location /api/superuser/ {
+    proxy_pass https://rider-booking-app.onrender.com;
+    proxy_ssl_server_name on;
+    proxy_set_header Host rider-booking-app.onrender.com;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header Cookie $http_cookie;
+    proxy_no_cache 1;
+    proxy_cache_bypass 1;
+}
+location / {
+    try_files $uri $uri/ /index.html;
+}
