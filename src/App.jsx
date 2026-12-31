@@ -1,4 +1,4 @@
-import { requestSuperuser } from "./lib/superuser-api.js";
+import { requestSuperuser, signInSuperuser, validateSuperuserSession } from "./lib/superuser-api.js";
 import { useEffect, useState, useRef } from "react";
 import {
   Bike,
@@ -61,6 +61,8 @@ export default function App() {
     [stats, setStats] = useState(null),
     [refresh, setRefresh] = useState(0);
   const dialogRef = useRef(null);
+  const loginInFlight = useRef(false);
+  const authGeneration = useRef(0);
   const [selected, setSelected] = useState(null),
     [rider, setRider] = useState(null),
     [detailError, setDetailError] = useState(""),
@@ -72,6 +74,7 @@ export default function App() {
     [decision, setDecision] = useState(null),
     [saving, setSaving] = useState(false);
   function clear() {
+    authGeneration.current += 1;
     setSession(null);
     setRider(null);
     setSelected(null);
@@ -90,16 +93,19 @@ export default function App() {
     setNotice("");
   }
   function api(path, options = {}) {
+    const generation = authGeneration.current;
     return requestSuperuser(path, options, {
       csrfToken: session?.csrfToken,
-      onUnauthorized: clear,
+      onUnauthorized: () => {
+        if (generation === authGeneration.current) clear();
+      },
     });
   }
   useEffect(() => {
     let active = true;
     api("/auth/session")
       .then((s) => {
-        if (active) setSession(s);
+        if (active) setSession(validateSuperuserSession(s));
       })
       .catch((e) => {
         if (active && e.status !== 401) setError(e.message);
@@ -238,18 +244,19 @@ export default function App() {
   }
   async function signIn(e) {
     e.preventDefault();
+    if (loginInFlight.current) return;
+    loginInFlight.current = true;
+    authGeneration.current += 1;
     setBusy(true);
     setError("");
     try {
-      const s = await api("/auth/login", {
-        method: "POST",
-        body: JSON.stringify(login),
-      });
+      const s = await signInSuperuser(login);
       setLogin({ username: "", password: "" });
       setSession(s);
     } catch (e) {
       setError(e.message);
     } finally {
+      loginInFlight.current = false;
       setBusy(false);
     }
   }
@@ -342,6 +349,9 @@ export default function App() {
               Operator username
               <input
                 autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                disabled={busy}
                 required
                 value={login.username}
                 onChange={(e) =>
@@ -354,6 +364,7 @@ export default function App() {
               <input
                 type="password"
                 autoComplete="current-password"
+                disabled={busy}
                 required
                 value={login.password}
                 onChange={(e) =>

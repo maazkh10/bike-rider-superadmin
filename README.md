@@ -58,3 +58,21 @@ Run `npm test` for the six focused connection/authentication regression checks. 
 Live checks: backend `/health` returned 200 after intermittent DNS/response failures; the local HTTPS dashboard returned 200; the proxied session endpoint returned 401 (normal while signed out). A direct backend preflight for `Origin: https://localhost:5173` returned 403 `Invalid CORS request`. This is a deployed backend allowlist problem, not a React password validation error. Frontend code cannot safely change the backend's access policy.
 
 Backend owner action: inspect `SUPERUSER_ALLOWED_ORIGINS` on the deployed Rider Booking App service. If this local dashboard is an intended client, add the exact `https://localhost:5173` origin to its existing comma-separated list, preserve other approved origins, and apply/redeploy through the owner's normal process. Do not disable CORS/CSRF or rewrite Origin in the proxy. No Render setting, password, rider verification or live account data was changed by this local repair.
+
+
+## Login repair — 31 December 2026
+
+Restored the browser API base to `/api/superuser`. Pointing browser fetch directly at Render bypasses the same-origin proxy and can prevent the secure session cookie from working. Configure `API_PROXY_TARGET` on the server side instead; do not put the Render URL or backend secrets into browser authentication code.
+
+Login now trims username whitespace without changing case, checks the SUPERUSER session response, and confirms `/auth/session` succeeds with the browser cookie before showing the dashboard. Missing cookies, malformed session responses and account mismatches are reported without exposing credentials. Repeated login clicks are blocked, and older unauthorized requests cannot clear a newer login session.
+
+`npm test` passes 10 connection/session tests; `npm run build` passes. Live `/health` is UP. The backend still returns 403 for the `https://localhost:5173` login preflight; successful live login and real rider approval remain blocked by the backend's allowed-origin configuration. No backend security policy or live rider record was changed.
+
+
+## Vercel hosting
+
+`vercel.json` forwards `/api/superuser/*` to the same path at `https://rider-booking-app.onrender.com`, with API caching disabled. Vercel builds with `npm run build` and serves `dist/`. Keep the frontend API base relative (`/api/superuser`) so the secure HttpOnly cookie belongs to the dashboard domain.
+
+Open `https://bike-rider-superadmin.vercel.app/` to use the production origin approved by the backend. Opening `https://localhost:5173/` still uses the local Origin and requires its own backend approval. The Network panel will show the dashboard URL for a proxied request; Vercel forwards it to Render internally. That displayed URL is expected and is not evidence that the request missed Render.
+
+The deployed backend must allow `https://bike-rider-superadmin.vercel.app` in `SUPERUSER_ALLOWED_ORIGINS`. Origin and CSRF checks remain enabled. Login, cookie restoration, rider reads and review/history requests all use the same proxy route. No passwords or backend credentials belong in Vercel frontend environment variables.

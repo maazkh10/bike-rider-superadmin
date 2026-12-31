@@ -1,3 +1,5 @@
+// Same-origin requests are required for the secure cookie session.
+// The dev/production proxy owns the upstream URL.
 const BASE = '/api/superuser';
 
 function connectionError(error) {
@@ -59,4 +61,39 @@ export async function requestSuperuser(path, options = {}, {
   }
   if (body === null) throw new Error('The backend returned an unexpected response. Please retry or ask support to check the API URL.');
   return body;
+}
+
+
+export function validateSuperuserSession(value) {
+  if (!value || value.role !== 'SUPERUSER' || typeof value.username !== 'string' ||
+      !value.username.trim() || typeof value.csrfToken !== 'string' || !value.csrfToken.trim()) {
+    const error = new Error('The backend did not return a valid Super Admin session. Ask the backend administrator to check the login API.');
+    error.code = 'INVALID_SESSION_RESPONSE';
+    throw error;
+  }
+  return value;
+}
+
+export async function signInSuperuser(credentials, options = {}) {
+  const username = String(credentials.username || '').trim();
+  const password = String(credentials.password || '');
+  if (!username || !password) throw new Error('Enter your operator username and password. Usernames are case-sensitive.');
+  const loggedIn = validateSuperuserSession(await requestSuperuser('/auth/login', {
+    method: 'POST', body: JSON.stringify({ username, password }),
+  }, options));
+  let restored;
+  try {
+    // A successful login JSON response alone does not prove the browser accepted its cookie.
+    restored = await requestSuperuser('/auth/session', {}, { ...options, onUnauthorized: () => {} });
+  } catch (error) {
+    if (error.status === 401) {
+      const missingCookie = new Error('Login was accepted, but the browser could not restore the session. Use this dashboard over HTTPS through its same-origin API proxy, then try again.');
+      missingCookie.code = 'SESSION_COOKIE_UNAVAILABLE';
+      throw missingCookie;
+    }
+    throw error;
+  }
+  const session = validateSuperuserSession(restored);
+  if (session.username !== loggedIn.username) throw new Error('The signed-in account changed during login. Please sign in again.');
+  return session;
 }

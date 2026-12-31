@@ -64,3 +64,55 @@ test('proxy keeps TLS and Origin protections and sends sanitized uncached errors
   assert.equal(JSON.parse(body).code, 'BACKEND_DNS_LOOKUP_FAILED');
   assert.equal(body.includes('sensitive'), false);
 });
+
+test('login confirms the cookie before returning an authenticated session', async () => {
+  const { signInSuperuser } = await import('../src/lib/superuser-api.js');
+  const calls = [];
+  const session = { username: 'test.operator', role: 'SUPERUSER', csrfToken: 'test-csrf' };
+  const restored = await signInSuperuser({ username: ' test.operator ', password: 'test-only-password' }, {
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return response(200, { ...session, csrfToken: calls.length === 1 ? 'login-csrf' : 'restored-csrf' });
+    },
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, '/api/superuser/auth/login');
+  assert.equal(JSON.parse(calls[0].options.body).username, 'test.operator');
+  assert.equal(calls[1].url, '/api/superuser/auth/session');
+  assert.equal(calls[1].options.credentials, 'include');
+  assert.equal(restored.csrfToken, 'restored-csrf');
+});
+
+test('a rejected or missing cookie never opens a successful-looking session', async () => {
+  const { signInSuperuser } = await import('../src/lib/superuser-api.js');
+  const session = { username: 'test.operator', role: 'SUPERUSER', csrfToken: 'test-csrf' };
+  await assert.rejects(signInSuperuser({ username: 'test.operator', password: 'test-only' }, {
+    fetchImpl: async url => url.endsWith('/login') ? response(200, session) : response(401, {}),
+  }), error => error.code === 'SESSION_COOKIE_UNAVAILABLE');
+});
+
+test('invalid login payloads and wrong roles do not grant dashboard access', async () => {
+  const { signInSuperuser, validateSuperuserSession } = await import('../src/lib/superuser-api.js');
+  for (const value of [null, {}, { username: 'test', role: 'ADMIN', csrfToken: 'test' }, { username: 'test', role: 'SUPERUSER', csrfToken: '' }]) {
+    assert.throws(() => validateSuperuserSession(value), error => error.code === 'INVALID_SESSION_RESPONSE');
+  }
+  let calls = 0;
+  await assert.rejects(signInSuperuser({ username: 'test', password: 'test-only' }, {
+    fetchImpl: async () => { calls++; return response(200, { token: 'mobile-jwt-not-a-session' }); },
+  }), error => error.code === 'INVALID_SESSION_RESPONSE');
+  assert.equal(calls, 1);
+  await assert.rejects(signInSuperuser({ username: ' ', password: 'test-only' }), /Enter your operator username/);
+});
+
+test('a backend policy failure is reported and never retried with a spoofed Origin', async () => {
+  const { signInSuperuser } = await import('../src/lib/superuser-api.js');
+  let calls = 0;
+  await assert.rejects(signInSuperuser({ username: 'test', password: 'test-only' }, {
+    fetchImpl: async (_url, options) => {
+      calls++;
+      assert.equal(options.headers.Origin, undefined);
+      return response(403, 'Invalid CORS request');
+    },
+  }), error => error.status === 403);
+  assert.equal(calls, 1);
+});
